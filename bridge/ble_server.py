@@ -96,7 +96,12 @@ class BleBridge:
 
     async def send_state(self, state: dict):
         self._last_state = state.get("state", "IDLE")
-        await self._pending.put(state)
+        # Only queue while the link is up. When disconnected (e.g. the pet is
+        # asleep), dropping the state here prevents a backlog of stale states
+        # being flushed on reconnect -- the heartbeat already carries
+        # _last_state, so the pet comes back straight to the current state.
+        if self._client is not None and self._client.is_connected:
+            await self._pending.put(state)
 
     async def send_task(self, task: str):
         """Send the current task text over the task char (63-byte cap, never
