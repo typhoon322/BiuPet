@@ -43,3 +43,6 @@ firmware/lib/
 
 # Brainstorming visual companion runtime
 .superpowers/
+
+# Git worktrees
+.worktrees/
