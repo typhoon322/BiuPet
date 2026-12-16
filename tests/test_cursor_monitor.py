@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "bridge"))
 from cursor_monitor import (  # noqa: E402
     HOOK_EVENT_TO_STATE,
     extract_task_from_transcript_record,
+    hook_event_accepted,
     map_transcript_record,
     short_agent_id,
     workspace_label_from_path,
@@ -26,6 +27,15 @@ def test_hook_event_map_core_events():
     assert HOOK_EVENT_TO_STATE["postToolUse"] == "WORKING"
     assert HOOK_EVENT_TO_STATE["postToolUseFailure"] == "ERROR"
     assert HOOK_EVENT_TO_STATE["stop"] == "COMPLETED"
+    assert "afterAgentResponse" not in HOOK_EVENT_TO_STATE
+
+
+def test_tool_hooks_ignored_outside_active_turn():
+    assert hook_event_accepted("beforeSubmitPrompt", turn_active=False) is True
+    assert hook_event_accepted("preToolUse", turn_active=False) is False
+    assert hook_event_accepted("postToolUse", turn_active=False) is False
+    assert hook_event_accepted("preToolUse", turn_active=True) is True
+    assert hook_event_accepted("stop", turn_active=True) is True
 
 
 def test_map_user_transcript_line_working_and_task():

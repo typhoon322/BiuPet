@@ -21,12 +21,30 @@ HOOK_EVENT_TO_STATE = {
     "postToolUseFailure": "ERROR",
     "stop": "COMPLETED",
     "sessionEnd": "COMPLETED",
-    "afterAgentResponse": "WORKING",
-    "afterAgentThought": "WORKING",
+    # afterAgentResponse / afterAgentThought intentionally omitted: they often
+    # arrive after stop and would resurrect WORKING with no real turn.
 }
+
+# Tool-ish hooks only count while a user turn is open (after beforeSubmitPrompt,
+# before stop/quiet). Prevents stray/late pre·postToolUse from sticking the pet
+# on WORKING when no agent turn is active.
+_TURN_OPEN_EVENTS = frozenset({"beforeSubmitPrompt"})
+_TURN_CLOSE_EVENTS = frozenset({"stop", "sessionEnd", "sessionStart"})
+_TURN_GATED_EVENTS = frozenset({
+    "preToolUse", "postToolUse", "postToolUseFailure",
+})
 
 COMPLETED_HOLD_S = 10.0
 StateCallback = Callable[[dict], Coroutine[None, None, None]]
+
+
+def hook_event_accepted(event: str, turn_active: bool) -> bool:
+    """Whether a hook event should update pet state given turn gate."""
+    if event not in HOOK_EVENT_TO_STATE:
+        return False
+    if event in _TURN_GATED_EVENTS and not turn_active:
+        return False
+    return True
 
 _USER_QUERY_RE = re.compile(
     r"<user_query>\s*(.*?)\s*</user_query>", re.DOTALL | re.IGNORECASE
@@ -95,6 +113,7 @@ class CursorMonitor:
         self._completed_at = 0.0
         self._tracked: dict[str, int] = {}
         self._agents: dict[str, dict] = {}
+        self._turn_active = False
 
     def set_callback(self, cb: StateCallback):
         self._cb = cb
@@ -122,9 +141,15 @@ class CursorMonitor:
 
     async def _on_hook(self, payload: dict):
         event = str(payload.get("event") or "")
-        state = HOOK_EVENT_TO_STATE.get(event)
-        if state is None:
+        if event in _TURN_OPEN_EVENTS:
+            self._turn_active = True
+        elif event in _TURN_CLOSE_EVENTS:
+            self._turn_active = False
+        if not hook_event_accepted(event, self._turn_active):
+            if event in _TURN_GATED_EVENTS:
+                log.debug("ignore %s (no active turn)", event)
             return
+        state = HOOK_EVENT_TO_STATE[event]
         self._last_activity = time.monotonic()
         task = self._extract_hook_task(payload)
         if task and event not in ("preToolUse", "postToolUse"):
@@ -193,6 +218,11 @@ class CursorMonitor:
             state = map_transcript_record(rec)
             if not state:
                 continue
+            if rec.get("role") == "user":
+                self._turn_active = True
+            elif not self._turn_active:
+                # assistant/tool lines after a closed turn (compaction noise, etc.)
+                continue
             self._last_activity = time.monotonic()
             task = extract_task_from_transcript_record(rec)
             if task:
@@ -205,6 +235,7 @@ class CursorMonitor:
         if self._state != "WORKING":
             return
         if time.monotonic() - self._last_activity >= self._quiet_completed:
+            self._turn_active = False
             await self._apply_state("COMPLETED", source="quiet")
 
     async def _maybe_hold_completed(self):
@@ -219,6 +250,18 @@ class CursorMonitor:
         agent["ts"] = time.time()
         if state == "COMPLETED":
             self._completed_at = time.monotonic()
+            self._turn_active = False
+            # Keep AGENTS list in sync: hook label is often "Cursor" while quiet
+            # uses the default "cursor" — flip every still-busy entry.
+            for other in self._agents.values():
+                if other["state"] in ("WORKING", "WAITING"):
+                    other["state"] = "COMPLETED"
+                    other["ts"] = time.time()
+        elif state == "IDLE":
+            for other in self._agents.values():
+                if other["state"] in ("WORKING", "WAITING", "COMPLETED"):
+                    other["state"] = "IDLE"
+                    other["ts"] = time.time()
         if state == self._state:
             return
         self._state = state

@@ -40,8 +40,11 @@ class StateHub:
                     self._on_completed()
             return
         # during the COMPLETED celebration, buffer the incoming state so the
-        # animation has time to show before WORKING/IDLE takes over
+        # animation has time to show before WORKING/IDLE takes over — but never
+        # buffer WORKING: late tool hooks would resurrect "busy" after stop.
         if self._state == "COMPLETED" and time.monotonic() - self._completed_at < self.COMPLETED_HOLD_S:
+            if s == "WORKING":
+                return
             self._pending_state = state
             return
         if s != self._state:
