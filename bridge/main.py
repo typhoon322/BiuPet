@@ -10,12 +10,9 @@ from config import load_config
 from cursor_monitor import CursorMonitor
 from cursor_usage import read_cursor_usage_text
 from ble_server import BleBridge
+from protocol import STATE_ENUM as AGENT_STATE_NUM
 
 log = logging.getLogger("agentpet-bridge")
-
-# PetState numeric codes used in the "AGENTS" BLE message.
-AGENT_STATE_NUM = {"IDLE": 0, "WORKING": 1, "WAITING": 2, "COMPLETED": 3,
-                   "ERROR": 4, "SLEEP": 5, "OFFLINE": 6}
 
 
 class StateHub:
