@@ -366,7 +366,7 @@ static void drawInfoScreen(uint32_t nowMs) {
 
     tft.setTextColor(ST77XX_WHITE);
     tft.setCursor(10, y);
-    tft.print("DS ");
+    tft.print("US ");
     tft.setCursor(30, y);
     tft.print(ble.balanceText());
     // refresh time (wall-clock, to the second) when the bridge sent it
