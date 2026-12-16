@@ -71,14 +71,30 @@ class BleBridge:
             if not stop_event.is_set():
                 await asyncio.sleep(self.cfg["connection"]["reconnect_interval"])
 
+    def _match_device(self, device, adv) -> bool:
+        """Match by advertised/local name, or by service UUID (macOS often
+        caches the old BLE local name after a rename)."""
+        want = (self.cfg["device"].get("name") or "").strip()
+        svc = (self.cfg["device"].get("service_uuid") or "").lower()
+        names = {n for n in (getattr(device, "name", None),
+                             getattr(adv, "local_name", None) if adv else None) if n}
+        if want and want in names:
+            return True
+        if svc and adv is not None:
+            uuids = [u.lower() for u in (getattr(adv, "service_uuids", None) or [])]
+            if svc in uuids:
+                return True
+        return False
+
     async def _connect_and_run(self, stop_event: asyncio.Event):
+        want = self.cfg["device"].get("name", "AgentPet")
         device = await BleakScanner.find_device_by_filter(
-            lambda d, ad: d.name == self.cfg["device"]["name"],
+            self._match_device,
             timeout=self.cfg["connection"]["scan_timeout"],
         )
         if device is None:
-            raise RuntimeError("device not found")
-        log.info("Connecting to %s", device.address)
+            raise RuntimeError(f"device not found (name={want})")
+        log.info("Connecting to %s (%s)", device.name or "?", device.address)
         async with BleakClient(device) as client:
             self._client = client
             log.info("Connected")
