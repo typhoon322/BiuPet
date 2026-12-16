@@ -38,4 +38,7 @@ def load_config(path: Path | None = None) -> dict[str, Any]:
             local_cfg = yaml.safe_load(f) or {}
         cfg = _deep_merge(cfg, local_cfg)
     cfg["monitor"]["session_dir"] = _expand(cfg["monitor"]["session_dir"])
+    roots = cfg.get("monitor", {}).get("session_roots") or []
+    if isinstance(roots, list):
+        cfg["monitor"]["session_roots"] = [_expand(str(p)) for p in roots]
     return cfg
