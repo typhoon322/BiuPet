@@ -34,7 +34,7 @@
 #endif
 
 #ifndef BLE_DEVICE_NAME
-#define BLE_DEVICE_NAME "CodexPet"
+#define BLE_DEVICE_NAME "AgentPet"
 #endif
 
 namespace Config {

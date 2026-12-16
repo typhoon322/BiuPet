@@ -204,10 +204,10 @@ void drawStatusBar(PetState state) {
     // ---- 底栏：余额(左) + 任务描述(右) ----
     tft.fillRect(0, LAYOUT_FOOT_Y, W, footH, ST77XX_BLACK);
 
-    // left: "DS <balance>"
+    // left: "US <balance>"
     tft.setTextColor(ST77XX_WHITE);
     tft.setCursor(6, LAYOUT_FOOT_Y + 4);
-    tft.print("DS ");
+    tft.print("US ");
     char bal[16];
     strncpy(bal, ble.balanceText(), sizeof(bal) - 1);
     bal[sizeof(bal) - 1] = '\0';
@@ -320,7 +320,7 @@ static void drawInfoScreen(uint32_t nowMs) {
 
     tft.setTextColor(ST77XX_CYAN);
     tft.setCursor(10, y);
-    tft.print("== CodexPet ==");
+    tft.print("== AgentPet ==");
     y += 18;
 
     tft.setTextColor(ST77XX_WHITE);
@@ -576,7 +576,7 @@ static void drawClockPage(uint32_t nowMs) {
 void setup() {
     Serial.begin(115200);
     while (!Serial && millis() < 2000) { delay(10); }
-    Serial.println("\n=== CodexPet phase2: BLE ===");
+    Serial.println("\n=== AgentPet phase2: BLE ===");
 
     ledcSetup(0, 5000, 8);
     ledcAttachPin(PIN_LCD_BL, 0);

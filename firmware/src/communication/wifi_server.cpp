@@ -28,7 +28,7 @@ extern char usageText[];
 
 namespace {
 
-const char* AP_SSID = "CodexPet-AP";
+const char* AP_SSID = "AgentPet-AP";
 const char* AP_PASS = "codexpet123";
 constexpr char NVS_NS[] = "codepet";
 constexpr char NVS_LIST[] = "wifi_list";   // JSON array of {ssid,pass}
@@ -195,7 +195,7 @@ void WifiServer::handleRoot() {
     const char* html = R"HTML(<!DOCTYPE html>
 <html lang="zh"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CodexPet</title>
+<title>AgentPet</title>
 <style>
  body{background:#0e1116;color:#e6edf3;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;margin:0;padding:20px}
  .card{background:#161b22;border:1px solid #30363d;border-radius:12px;padding:18px;margin-bottom:16px;max-width:520px}
@@ -211,11 +211,11 @@ void WifiServer::handleRoot() {
  button:active{opacity:.8}
  #msg{margin-top:10px;font-size:13px;color:#3fb950}
 </style></head><body>
-<div class="card"><h1>&#128049; CodexPet</h1><h2>宠物状态</h2>
+<div class="card"><h1>&#128049; AgentPet</h1><h2>宠物状态</h2>
  <div class="row"><span>状态</span><span class="val" id="state">-</span></div>
  <div class="row"><span>BLE</span><span class="val" id="ble">-</span></div>
  <div class="row"><span>WiFi</span><span class="val" id="wifi">-</span></div>
- <div class="row"><span>DeepSeek 余额</span><span class="val" id="balance">-</span></div>
+ <div class="row"><span>用量</span><span class="val" id="balance">-</span></div>
  <div class="row"><span>今日用量</span><span class="val" id="usage">-</span></div>
  <div class="row"><span>运行时间 / 内存</span><span class="val" id="up">-</span></div>
 </div>
