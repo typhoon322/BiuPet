@@ -141,10 +141,18 @@ class CursorMonitor:
 
     async def _on_hook(self, payload: dict):
         event = str(payload.get("event") or "")
+        was_active = self._turn_active
         if event in _TURN_OPEN_EVENTS:
             self._turn_active = True
         elif event in _TURN_CLOSE_EVENTS:
             self._turn_active = False
+        # quiet→COMPLETED→IDLE already ended the turn; a late stop must not
+        # restart the celebration animation.
+        if event in ("stop", "sessionEnd") and not was_active \
+                and self._state in ("IDLE", "SLEEP", "COMPLETED"):
+            log.debug("ignore late %s (state=%s turn_was_active=%s)",
+                      event, self._state, was_active)
+            return
         if not hook_event_accepted(event, self._turn_active):
             if event in _TURN_GATED_EVENTS:
                 log.debug("ignore %s (no active turn)", event)
@@ -184,10 +192,15 @@ class CursorMonitor:
 
     def _poll_file(self, path: Path):
         try:
-            size = path.stat().st_size
+            st = path.stat()
+            size = st.st_size
         except OSError:
             return
         key = str(path)
+        # Skip cold transcripts: still remember size so a later burst is incremental.
+        if st.st_mtime < time.time() - 900:
+            self._tracked[key] = size
+            return
         if key not in self._tracked:
             self._tracked[key] = size
             return
@@ -222,6 +235,14 @@ class CursorMonitor:
                 self._turn_active = True
             elif not self._turn_active:
                 # assistant/tool lines after a closed turn (compaction noise, etc.)
+                continue
+            # Never yank the global pet out of COMPLETED via a sibling transcript.
+            if state == "WORKING" and self._state == "COMPLETED":
+                agent = self._agents.setdefault(
+                    agent_key, {"state": state, "task": "", "ts": 0.0})
+                agent["state"] = state
+                agent["task"] = self._current_task
+                agent["ts"] = time.time()
                 continue
             self._last_activity = time.monotonic()
             task = extract_task_from_transcript_record(rec)

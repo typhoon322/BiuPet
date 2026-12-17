@@ -54,12 +54,21 @@ class StateHub:
     async def idle_loop(self, stop_event, idle_to_sleep_sec: float = 300):
         while not stop_event.is_set():
             await asyncio.sleep(0.2)
-            if self._state == "COMPLETED" and self._pending_state is not None \
+            if self._state == "COMPLETED" \
                     and time.monotonic() - self._completed_at >= self.COMPLETED_HOLD_S:
-                p = self._pending_state
-                self._pending_state = None
-                self._state = p.get("state", "IDLE")
-                await self._send(p)
+                if self._pending_state is not None:
+                    p = self._pending_state
+                    self._pending_state = None
+                    self._state = p.get("state", "IDLE")
+                    await self._send(p)
+                else:
+                    # Hold ended with no follow-up (WORKING was intentionally
+                    # dropped during celebration) — fall back to IDLE.
+                    self._state = "IDLE"
+                    await self._send({
+                        "state": "IDLE", "progress": 0, "task": "",
+                        "timestamp": int(time.time()),
+                    })
             elif self._state == "IDLE" and time.monotonic() - self._last_activity >= idle_to_sleep_sec:
                 await self.report({
                     "state": "SLEEP", "progress": 0, "task": "", "timestamp": int(time.time()),

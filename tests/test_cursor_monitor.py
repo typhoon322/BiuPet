@@ -38,6 +38,11 @@ def test_tool_hooks_ignored_outside_active_turn():
     assert hook_event_accepted("stop", turn_active=True) is True
 
 
+def test_stop_accepted_even_when_turn_flag_already_cleared():
+    # gate function still allows stop; late-stop filtering is in CursorMonitor._on_hook
+    assert hook_event_accepted("stop", turn_active=False) is True
+
+
 def test_map_user_transcript_line_working_and_task():
     line = {
         "role": "user",
