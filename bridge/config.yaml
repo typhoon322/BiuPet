@@ -21,8 +21,11 @@ monitor:
   idle_to_sleep_sec: 300
   heartbeat_interval_sec: 2
   offline_timeout_sec: 15
-  # After WORKING with no new transcript/hook activity, emit COMPLETED (transcript-only fallback)
-  quiet_completed_sec: 8
+  # After WORKING with no hook/transcript activity, soft-complete (turn stays open
+  # so a thinking gap can resume). Real turn end is hook stop / turn_stall_sec.
+  quiet_completed_sec: 45
+  # Force-close the turn gate if nothing arrives for this long (missing stop).
+  turn_stall_sec: 180
 
 display:
   send_task: true

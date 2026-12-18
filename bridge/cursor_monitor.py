@@ -105,7 +105,8 @@ class CursorMonitor:
         self._roots = [Path(p) for p in (mon.get("session_roots") or [])]
         self._interval = float(mon.get("interval", 1))
         self._hook_port = int(mon.get("hook_port", 17384))
-        self._quiet_completed = float(mon.get("quiet_completed_sec", 8))
+        self._quiet_completed = float(mon.get("quiet_completed_sec", 45))
+        self._turn_stall = float(mon.get("turn_stall_sec", 180))
         self._cb: StateCallback | None = None
         self._state = "IDLE"
         self._current_task = ""
@@ -141,13 +142,17 @@ class CursorMonitor:
 
     async def _on_hook(self, payload: dict):
         event = str(payload.get("event") or "")
+        # Thinking / reply chunks: keep the turn alive without flipping state.
+        if event in ("afterAgentThought", "afterAgentResponse") and self._turn_active:
+            self._last_activity = time.monotonic()
+            log.debug("turn heartbeat (%s)", event)
+            return
         was_active = self._turn_active
         if event in _TURN_OPEN_EVENTS:
             self._turn_active = True
         elif event in _TURN_CLOSE_EVENTS:
             self._turn_active = False
-        # quiet→COMPLETED→IDLE already ended the turn; a late stop must not
-        # restart the celebration animation.
+        # Late stop after the turn already ended must not re-celebrate.
         if event in ("stop", "sessionEnd") and not was_active \
                 and self._state in ("IDLE", "SLEEP", "COMPLETED"):
             log.debug("ignore late %s (state=%s turn_was_active=%s)",
@@ -253,25 +258,39 @@ class CursorMonitor:
             )
 
     async def _maybe_quiet_completed(self):
-        if self._state != "WORKING":
-            return
-        if time.monotonic() - self._last_activity >= self._quiet_completed:
+        idle_for = time.monotonic() - self._last_activity
+        # Soft complete: show COMPLETED after a pause, but keep the turn open so
+        # a long think / slow tool can resume WORKING instead of being ignored.
+        if self._state == "WORKING" and idle_for >= self._quiet_completed:
+            await self._apply_state("COMPLETED", source="quiet", end_turn=False)
+        # Hard-close the gate if Cursor never sends stop (stuck / crashed turn).
+        if self._turn_active and idle_for >= self._turn_stall:
             self._turn_active = False
-            await self._apply_state("COMPLETED", source="quiet")
+            log.info("turn stalled after %.0fs; closing turn gate", idle_for)
 
     async def _maybe_hold_completed(self):
         if self._state == "COMPLETED" and self._completed_at:
             if time.monotonic() - self._completed_at >= COMPLETED_HOLD_S:
-                await self._apply_state("IDLE", source="timer")
+                await self._apply_state("IDLE", source="timer", end_turn=False)
 
-    async def _apply_state(self, state: str, source: str, agent_label: str = "cursor"):
+    async def _apply_state(
+        self,
+        state: str,
+        source: str,
+        agent_label: str = "cursor",
+        end_turn: bool | None = None,
+    ):
         agent = self._agents.setdefault(agent_label, {"state": state, "task": "", "ts": 0.0})
         agent["state"] = state
         agent["task"] = self._current_task
         agent["ts"] = time.time()
         if state == "COMPLETED":
             self._completed_at = time.monotonic()
-            self._turn_active = False
+            # Default: stop/sessionEnd end the turn; quiet/timer do not.
+            if end_turn is None:
+                end_turn = source.startswith("hook:stop") or source.startswith("hook:sessionEnd")
+            if end_turn:
+                self._turn_active = False
             # Keep AGENTS list in sync: hook label is often "Cursor" while quiet
             # uses the default "cursor" — flip every still-busy entry.
             for other in self._agents.values():
