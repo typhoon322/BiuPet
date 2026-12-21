@@ -366,6 +366,42 @@ void voice_input_send(void)
     xTaskCreate(send_task, "tab5_send", 8192, NULL, 4, NULL);
 }
 
+void voice_input_type(const char *text)
+{
+    if (s_busy || text == NULL || text[0] == '\0') {
+        return;
+    }
+    if (strcmp(s_draft, "点说话开始") == 0 || strcmp(s_draft, "没听清，请再试") == 0 ||
+        strcmp(s_draft, "正在听…") == 0) {
+        s_draft[0] = '\0';
+    }
+    size_t used = strlen(s_draft);
+    size_t add = strlen(text);
+    if (used + add >= sizeof(s_draft)) {
+        return;
+    }
+    memcpy(s_draft + used, text, add + 1);
+    bsp_display_lock(0);
+    set_draft_ui(s_draft);
+    bsp_display_unlock();
+}
+
+void voice_input_backspace(void)
+{
+    if (s_busy || s_draft[0] == '\0') {
+        return;
+    }
+    size_t n = strlen(s_draft);
+    n--;
+    while (n > 0 && ((unsigned char)s_draft[n] & 0xC0) == 0x80) {
+        n--;
+    }
+    s_draft[n] = '\0';
+    bsp_display_lock(0);
+    set_draft_ui(s_draft);
+    bsp_display_unlock();
+}
+
 const char *voice_input_draft(void)
 {
     return s_draft;

@@ -7,6 +7,8 @@ import json
 import socket
 import threading
 import time
+import urllib.error
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable
 from urllib.parse import parse_qs, urlparse
@@ -16,10 +18,12 @@ from tab5_speech import append_inbox, synthesize_wav, transcribe_wav
 
 HTTP_PORT = 17385
 DISCOVERY_PORT = 17386
+PUSH_PORT = 17387
 SNAPSHOT_PATH = "/tab5/snapshot"
 VOICE_PATH = "/tab5/voice"
 TTS_PATH = "/tab5/tts"
 SEND_PATH = "/tab5/send"
+PUSH_PATH = "/tab5/push"
 DISCOVERY_QUERY = b"TAB5SNAP?"
 
 
@@ -41,6 +45,7 @@ def make_server(
     transcribe_fn: Callable[[bytes], str] | None = None,
     tts_fn: Callable[[str], bytes] | None = None,
     send_fn: Callable[[str, str], dict] | None = None,
+    push_port: int = PUSH_PORT,
 ) -> ThreadingHTTPServer:
     snapshot_fn = snapshot_fn or build_snapshot
     transcribe_fn = transcribe_fn or transcribe_wav
@@ -52,7 +57,7 @@ def make_server(
     def cached_snapshot() -> bytes:
         now = time.time()
         with cache_lock:
-            if cache["payload"] and now - cache["at"] < 1.5:
+            if cache["payload"] and now - cache["at"] < 0.4:
                 return cache["payload"]
         payload = json.dumps(snapshot_fn(), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         with cache_lock:
@@ -81,6 +86,9 @@ def make_server(
         def do_GET(self) -> None:  # noqa: N802
             parsed = urlparse(self.path)
             if parsed.path == SNAPSHOT_PATH:
+                client_ip = self.client_address[0]
+                with self.server.client_lock:  # type: ignore[attr-defined]
+                    self.server.clients[client_ip] = time.time()  # type: ignore[attr-defined]
                 self._send(200, "application/json; charset=utf-8", cached_snapshot())
                 return
             if parsed.path == TTS_PATH:
@@ -104,6 +112,10 @@ def make_server(
                     text = transcribe_fn(body)
                 except Exception:
                     text = ""
+                print(
+                    "[tab5-http] voice bytes=%d text_len=%d" % (len(body), len(text or "")),
+                    flush=True,
+                )
                 payload = json.dumps({"text": text}, ensure_ascii=False).encode("utf-8")
                 self._send(200, "application/json; charset=utf-8", payload)
                 return
@@ -122,7 +134,56 @@ def make_server(
                 return
             self.send_error(404)
 
-    return ThreadingHTTPServer((host, port), Handler)
+    httpd = ThreadingHTTPServer((host, port), Handler)
+    httpd.snapshot_fn = snapshot_fn  # type: ignore[attr-defined]
+    httpd.push_port = push_port  # type: ignore[attr-defined]
+    httpd.clients = {}  # type: ignore[attr-defined]
+    httpd.client_lock = threading.Lock()  # type: ignore[attr-defined]
+    return httpd
+
+
+def _push_payload(host: str, port: int, payload: bytes) -> bool:
+    req = urllib.request.Request(
+        f"http://{host}:{port}{PUSH_PATH}",
+        data=payload,
+        method="POST",
+        headers={"Content-Type": "application/json; charset=utf-8"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=1.5) as resp:
+            return 200 <= resp.status < 300
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return False
+
+
+def serve_push(
+    server: ThreadingHTTPServer,
+    stop: threading.Event | None = None,
+    interval: float = 0.4,
+) -> None:
+    last = b""
+    snapshot_fn = getattr(server, "snapshot_fn", build_snapshot)
+    push_port = int(getattr(server, "push_port", PUSH_PORT))
+    while stop is None or not stop.is_set():
+        try:
+            payload = json.dumps(snapshot_fn(), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        except Exception:
+            payload = b""
+        if payload and payload != last:
+            with server.client_lock:  # type: ignore[attr-defined]
+                clients = list(server.clients)  # type: ignore[attr-defined]
+            pushed = False
+            for host in clients:
+                if _push_payload(host, push_port, payload):
+                    pushed = True
+            if pushed or not clients:
+                last = payload if pushed else last
+                if pushed:
+                    print("[tab5-http] pushed snapshot bytes=%d clients=%d" % (len(payload), len(clients)), flush=True)
+        if stop is None:
+            time.sleep(interval)
+        else:
+            stop.wait(interval)
 
 
 def bind_discovery(
@@ -166,10 +227,11 @@ def main() -> int:
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=HTTP_PORT)
     parser.add_argument("--discovery-port", type=int, default=DISCOVERY_PORT)
+    parser.add_argument("--push-port", type=int, default=PUSH_PORT)
     args = parser.parse_args()
 
     advertise = lan_ip()
-    httpd = make_server(args.host, args.port)
+    httpd = make_server(args.host, args.port, push_port=args.push_port)
     disco = bind_discovery(args.host, args.discovery_port, http_port=args.port, advertise_host=advertise)
     stop = threading.Event()
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
@@ -179,9 +241,10 @@ def main() -> int:
         kwargs={"http_port": args.port, "advertise_host": advertise},
         daemon=True,
     ).start()
+    threading.Thread(target=serve_push, args=(httpd, stop), daemon=True).start()
     print(
         f"[tab5-http] serving http://{advertise}:{args.port}{SNAPSHOT_PATH} "
-        f"discovery udp/{args.discovery_port}",
+        f"push tcp/{args.push_port}{PUSH_PATH} discovery udp/{args.discovery_port}",
         flush=True,
     )
     try:

@@ -182,6 +182,8 @@ int audio_record_wav(unsigned char *out, int cap, int seconds)
     }
     int pcm_bytes = 0;
     if (open_codec(s_mic)) {
+        esp_codec_dev_set_in_gain(s_mic, 36.0);
+        ESP_LOGI(TAG, "mic recording start");
         while (!s_record_stop && pcm_bytes + chunk <= max_pcm) {
             int rc = esp_codec_dev_read(s_mic, out + 44 + pcm_bytes, chunk);
             if (rc != ESP_CODEC_DEV_OK) {
@@ -190,6 +192,7 @@ int audio_record_wav(unsigned char *out, int cap, int seconds)
             pcm_bytes += chunk;
         }
         esp_codec_dev_close(s_mic);
+        ESP_LOGI(TAG, "mic recording stop bytes=%d", pcm_bytes);
         if (pcm_bytes > 0) {
             write_wav_header(out, pcm_bytes);
         }

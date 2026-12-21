@@ -22,6 +22,7 @@ idf_component_register(
         "markdown.c"
         "audio_cue.c"
         "voice_input.c"
+        "tab5_keyboard.c"
     INCLUDE_DIRS "."
     REQUIRES
         m5stack_tab5
@@ -33,7 +34,9 @@ idf_component_register(
         esp_netif
         esp_event
         esp_http_client
+        esp_http_server
         esp_driver_i2c
+        esp_driver_gpio
         esp_codec_dev
         lwip
 )

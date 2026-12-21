@@ -50,6 +50,7 @@ int live_session_mac_port(void)
 #include "esp_event.h"
 #include "esp_hosted.h"
 #include "esp_http_client.h"
+#include "esp_http_server.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_netif.h"
@@ -57,6 +58,7 @@ int live_session_mac_port(void)
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
 #include "freertos/task.h"
+#include "device_status.h"
 #include "live_session_apply.h"
 #include "lwip/sockets.h"
 #include "nvs_flash.h"
@@ -70,6 +72,9 @@ static char *s_pending = NULL;
 static char s_mac_host[16] = TAB5_MAC_HOST;
 static int s_mac_port = TAB5_MAC_PORT;
 static volatile bool s_wifi_up = false;
+static volatile uint32_t s_last_push_ms = 0;
+static httpd_handle_t s_push_server = NULL;
+static const size_t SNAPSHOT_CAP = 64 * 1024;
 
 bool live_session_source_wifi_connected(void)
 {
@@ -126,6 +131,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         s_wifi_up = true;
         xEventGroupSetBits(s_wifi_events, WIFI_CONNECTED_BIT);
+        device_status_start_clock();
     }
 }
 
@@ -255,10 +261,83 @@ static bool fetch_snapshot(char *buf, size_t cap)
     return ok;
 }
 
+static void store_snapshot(const char *json)
+{
+    if (json == NULL || json[0] != '{') {
+        return;
+    }
+    char *copy = malloc(strlen(json) + 1);
+    if (copy == NULL) {
+        return;
+    }
+    strcpy(copy, json);
+    bsp_display_lock(0);
+    free(s_pending);
+    s_pending = copy;
+    bsp_display_unlock();
+}
+
+static esp_err_t push_handler(httpd_req_t *req)
+{
+    int total = req->content_len;
+    if (total <= 1 || total >= (int)SNAPSHOT_CAP) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad snapshot");
+        return ESP_FAIL;
+    }
+    char *buf = heap_caps_malloc((size_t)total + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (buf == NULL) {
+        buf = malloc((size_t)total + 1);
+    }
+    if (buf == NULL) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "no mem");
+        return ESP_FAIL;
+    }
+    int got = 0;
+    while (got < total) {
+        int n = httpd_req_recv(req, buf + got, total - got);
+        if (n <= 0) {
+            free(buf);
+            return ESP_FAIL;
+        }
+        got += n;
+    }
+    buf[total] = '\0';
+    store_snapshot(buf);
+    free(buf);
+    s_last_push_ms = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
+    httpd_resp_sendstr(req, "ok");
+    return ESP_OK;
+}
+
+static void start_push_server(void)
+{
+    if (s_push_server != NULL) {
+        return;
+    }
+    httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
+    cfg.server_port = 17387;
+    cfg.ctrl_port = 17388;
+    cfg.stack_size = 8192;
+    cfg.lru_purge_enable = true;
+    if (httpd_start(&s_push_server, &cfg) != ESP_OK) {
+        ESP_LOGW(TAG, "push server start failed");
+        s_push_server = NULL;
+        return;
+    }
+    httpd_uri_t uri = {
+        .uri = "/tab5/push",
+        .method = HTTP_POST,
+        .handler = push_handler,
+        .user_ctx = NULL,
+    };
+    httpd_register_uri_handler(s_push_server, &uri);
+    ESP_LOGI(TAG, "push server on 17387");
+}
+
 static void live_pull_task(void *arg)
 {
     (void)arg;
-    const size_t cap = 64 * 1024;
+    const size_t cap = SNAPSHOT_CAP;
     char *buf = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (buf == NULL) {
         buf = malloc(cap);
@@ -287,24 +366,23 @@ static void live_pull_task(void *arg)
             s_dirty = true;
             continue;
         }
+        start_push_server();
+        device_status_start_clock();
         if (!discover_mac()) {
             strncpy(s_mac_host, TAB5_MAC_HOST, sizeof(s_mac_host) - 1);
             s_mac_port = TAB5_MAC_PORT;
         }
-        if (fetch_snapshot(buf, cap)) {
-            char *copy = malloc(strlen(buf) + 1);
-            if (copy != NULL) {
-                strcpy(copy, buf);
-                bsp_display_lock(0);
-                free(s_pending);
-                s_pending = copy;
-                bsp_display_unlock();
+        uint32_t now_ms = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
+        bool need_fallback = s_last_push_ms == 0 || (now_ms - s_last_push_ms) > 8000;
+        if (need_fallback) {
+            if (fetch_snapshot(buf, cap)) {
+                store_snapshot(buf);
+            } else if (s_last_push_ms == 0) {
+                live_session_set_link_status("等待 Mac");
+                s_dirty = true;
             }
-        } else {
-            live_session_set_link_status("等待 Mac");
-            s_dirty = true;
         }
-        vTaskDelay(pdMS_TO_TICKS(2000));
+        vTaskDelay(pdMS_TO_TICKS(1000));
     }
 }
 

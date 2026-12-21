@@ -9,24 +9,94 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 STT_SRC = ROOT / "tab5_stt.swift"
-STT_BIN = Path(tempfile.gettempdir()) / "tab5_stt"
+STT_APP = Path.home() / "Library" / "Caches" / "tab5" / "Tab5STT.app"
+STT_BIN = STT_APP / "Contents" / "MacOS" / "Tab5STT"
+STT_PLIST = STT_APP / "Contents" / "Info.plist"
 INBOX = Path.home() / ".cache" / "tab5" / "inbox.json"
 TTS_VOICE = "Tingting"
 
+_STT_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>zh_CN</string>
+  <key>CFBundleExecutable</key>
+  <string>Tab5STT</string>
+  <key>CFBundleIdentifier</key>
+  <string>local.tab5.stt</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>Tab5STT</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>1.0</string>
+  <key>CFBundleVersion</key>
+  <string>1</string>
+  <key>LSUIElement</key>
+  <false/>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>Tab5 语音输入需要把录音转成文字。</string>
+</dict>
+</plist>
+"""
+
+
+def stt_helper_path() -> Path | None:
+    return _ensure_stt_bin()
+
 
 def _ensure_stt_bin() -> Path | None:
-    if STT_BIN.exists() and STT_BIN.stat().st_mtime >= STT_SRC.stat().st_mtime:
-        return STT_BIN
-    try:
-        subprocess.run(
-            ["swiftc", "-O", "-o", str(STT_BIN), str(STT_SRC)],
-            check=True,
-            capture_output=True,
-            timeout=60,
-        )
-        return STT_BIN
-    except (OSError, subprocess.SubprocessError):
-        return None
+    STT_BIN.parent.mkdir(parents=True, exist_ok=True)
+    plist_text = STT_PLIST.read_text(encoding="utf-8") if STT_PLIST.exists() else ""
+    plist_stale = (
+        "NSSpeechRecognitionUsageDescription" not in plist_text
+        or "<key>LSUIElement</key>\n  <false/>" not in plist_text
+    )
+    binary_stale = (not STT_BIN.exists()) or STT_BIN.stat().st_mtime < STT_SRC.stat().st_mtime
+    if plist_stale:
+        STT_PLIST.write_text(_STT_PLIST, encoding="utf-8")
+    if binary_stale or plist_stale:
+        try:
+            subprocess.run(
+                [
+                    "swiftc",
+                    "-O",
+                    "-o",
+                    str(STT_BIN),
+                    str(STT_SRC),
+                    "-framework",
+                    "AppKit",
+                    "-framework",
+                    "Speech",
+                    "-Xlinker",
+                    "-sectcreate",
+                    "-Xlinker",
+                    "__TEXT",
+                    "-Xlinker",
+                    "__info_plist",
+                    "-Xlinker",
+                    str(STT_PLIST),
+                ],
+                check=True,
+                capture_output=True,
+                timeout=60,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+    if binary_stale or plist_stale:
+        try:
+            subprocess.run(
+                ["codesign", "--force", "--deep", "--sign", "-", str(STT_APP)],
+                check=True,
+                capture_output=True,
+                timeout=20,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+    return STT_BIN if STT_BIN.exists() else None
 
 
 def transcribe_wav(wav_bytes: bytes) -> str:
@@ -35,13 +105,35 @@ def transcribe_wav(wav_bytes: bytes) -> str:
     binary = _ensure_stt_bin()
     with tempfile.TemporaryDirectory() as tmp:
         wav_path = Path(tmp) / "in.wav"
+        out_path = Path(tmp) / "out.txt"
+        status_path = Path(tmp) / "status.txt"
         wav_path.write_bytes(wav_bytes)
-        cmd = [str(binary), str(wav_path)] if binary else ["swift", str(STT_SRC), str(wav_path)]
+        if binary is None:
+            return ""
         try:
-            proc = subprocess.run(cmd, capture_output=True, timeout=25, check=False)
+            subprocess.run(
+                [
+                    "open",
+                    "-W",
+                    "-n",
+                    "-a",
+                    str(STT_APP),
+                    "--args",
+                    str(wav_path),
+                    str(out_path),
+                    str(status_path),
+                ],
+                capture_output=True,
+                timeout=30,
+                check=False,
+            )
         except (OSError, subprocess.SubprocessError):
             return ""
-        return proc.stdout.decode("utf-8", errors="ignore").strip()
+        if status_path.exists():
+            print("[tab5-stt] %s" % status_path.read_text(encoding="utf-8").strip(), flush=True)
+        if not out_path.exists():
+            return ""
+        return out_path.read_text(encoding="utf-8").strip()
 
 
 def synthesize_wav(text: str) -> bytes:

@@ -50,6 +50,15 @@ def test_completion_sound_leaves_spoken_announce_hook():
     assert "已完成" in audio
 
 
+def test_microphone_gain_is_set_when_recording():
+    audio = (ROOT / "firmware-tab5" / "main" / "audio_cue.c").read_text(encoding="utf-8")
+    assert "bsp_audio_codec_microphone_init" in audio
+    assert "esp_codec_dev_set_in_gain" in audio
+    record = audio.split("int audio_record_wav", 1)[1]
+    assert "open_codec(s_mic)" in record
+    assert "esp_codec_dev_read" in record
+
+
 def test_voice_shows_listening_overlay_and_done_button():
     view = VIEW.read_text(encoding="utf-8")
     voice = (ROOT / "firmware-tab5" / "main" / "voice_input.c").read_text(encoding="utf-8")

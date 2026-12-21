@@ -29,9 +29,9 @@ def test_status_bar_shows_battery_bluetooth_wifi_and_time():
         assert needle in shell
     assert "ui_shell_set_device_status" in shell
     assert "ui_shell_set_device_status" in app
-    assert "电池" in shell or "电池" in app
-    assert "蓝牙" in shell or "蓝牙" in app
-    assert "Wi-Fi" in shell or "Wi-Fi" in app
+    assert "LV_SYMBOL_WIFI" in shell
+    assert "LV_SYMBOL_BLUETOOTH" in shell
+    assert "LV_SYMBOL_BATTERY" in shell
 
 
 def test_status_bar_glyphs_are_in_font():
@@ -39,7 +39,7 @@ def test_status_bar_glyphs_are_in_font():
     # The generated Opts comment keeps the symbol string.
     m = re.search(r"--symbols\s+(.*?)\s+-o ", text)
     symbols = m.group(1) if m else text
-    for label in ("电池", "蓝牙", "Wi-Fi", "已连接", "未连接"):
+    for label in ("已连接", "未连接"):
         for ch in label:
             if ch.isascii():
                 continue

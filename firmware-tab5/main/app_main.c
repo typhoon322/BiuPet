@@ -10,6 +10,7 @@
 #include "session_store.h"
 #include "theme.h"
 #include "ui_shell.h"
+#include "tab5_keyboard.h"
 #include "voice_input.h"
 
 #include <string.h>
@@ -143,6 +144,7 @@ void app_main(void)
         return;
     }
     voice_input_init();
+    tab5_keyboard_start();
     remember_sessions();
     lv_timer_create(on_live_refresh, 400, NULL);
     bsp_display_unlock();
