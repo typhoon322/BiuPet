@@ -19,7 +19,69 @@
 static const char *TAG = "tab5_voice";
 static char s_draft[512];
 static lv_obj_t *s_draft_label;
+static lv_obj_t *s_listen_overlay;
 static volatile bool s_busy = false;
+static volatile bool s_listening = false;
+
+static void on_listen_done(lv_event_t *e)
+{
+    (void)e;
+    voice_input_finish();
+}
+
+static void hide_listen_overlay(void)
+{
+    if (s_listen_overlay != NULL) {
+        lv_obj_delete(s_listen_overlay);
+        s_listen_overlay = NULL;
+    }
+}
+
+static void show_listen_overlay(void)
+{
+    hide_listen_overlay();
+    lv_obj_t *layer = lv_layer_top();
+    s_listen_overlay = lv_obj_create(layer);
+    lv_obj_set_size(s_listen_overlay, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_style_bg_color(s_listen_overlay, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_bg_opa(s_listen_overlay, LV_OPA_50, 0);
+    lv_obj_set_style_border_width(s_listen_overlay, 0, 0);
+    lv_obj_set_style_pad_all(s_listen_overlay, 0, 0);
+    lv_obj_clear_flag(s_listen_overlay, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(s_listen_overlay, LV_OBJ_FLAG_CLICKABLE);
+
+    lv_obj_t *card = lv_obj_create(s_listen_overlay);
+    lv_obj_set_size(card, 280, 220);
+    lv_obj_center(card);
+    lv_obj_set_style_bg_color(card, lv_color_hex(UI_COLOR_PANEL), 0);
+    lv_obj_set_style_radius(card, 16, 0);
+    lv_obj_set_style_border_width(card, 0, 0);
+    lv_obj_set_style_pad_all(card, 16, 0);
+    lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(card, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(card, 14, 0);
+
+    lv_obj_t *spin = lv_spinner_create(card);
+    lv_obj_set_size(spin, 56, 56);
+    lv_spinner_set_anim_params(spin, 900, 220);
+
+    lv_obj_t *label = lv_label_create(card);
+    lv_label_set_text(label, "正在听…");
+    lv_obj_set_style_text_font(label, &font_cjk_18, 0);
+    lv_obj_set_style_text_color(label, lv_color_hex(UI_COLOR_TEXT), 0);
+
+    lv_obj_t *btn = lv_button_create(card);
+    lv_obj_set_size(btn, 120, 40);
+    lv_obj_set_style_radius(btn, 8, 0);
+    lv_obj_set_style_bg_color(btn, lv_color_hex(UI_COLOR_ACCENT), 0);
+    lv_obj_add_event_cb(btn, on_listen_done, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *btn_text = lv_label_create(btn);
+    lv_label_set_text(btn_text, "完成");
+    lv_obj_set_style_text_font(btn_text, &font_cjk_18, 0);
+    lv_obj_set_style_text_color(btn_text, lv_color_hex(0x102018), 0);
+    lv_obj_center(btn_text);
+}
 
 static void url_encode(const char *src, char *dst, size_t cap)
 {
@@ -151,12 +213,16 @@ static void speak_text(const char *text)
 static void voice_task(void *arg)
 {
     (void)arg;
-    const int cap = 44 + 48000 * 2 * 4;
+    const int cap = 44 + 48000 * 2 * 12;
     unsigned char *wav = heap_caps_malloc((size_t)cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (wav == NULL) {
         wav = malloc((size_t)cap);
     }
     if (wav == NULL) {
+        bsp_display_lock(0);
+        hide_listen_overlay();
+        bsp_display_unlock();
+        s_listening = false;
         s_busy = false;
         vTaskDelete(NULL);
         return;
@@ -164,9 +230,17 @@ static void voice_task(void *arg)
 
     bsp_display_lock(0);
     set_draft_ui("正在听…");
+    if (s_listen_overlay == NULL) {
+        show_listen_overlay();
+    }
     bsp_display_unlock();
 
-    int n = audio_record_wav(wav, cap, 4);
+    int n = audio_record_wav(wav, cap, 12);
+
+    bsp_display_lock(0);
+    hide_listen_overlay();
+    bsp_display_unlock();
+    s_listening = false;
     char resp[640] = {0};
     bool ok = n > 44 && http_post("/tab5/voice", "audio/wav", wav, n, resp, sizeof(resp));
     free(wav);
@@ -268,7 +342,19 @@ void voice_input_start(void)
         return;
     }
     s_busy = true;
+    s_listening = true;
+    audio_record_prepare();
+    show_listen_overlay();
+    set_draft_ui("正在听…");
     xTaskCreate(voice_task, "tab5_voice", 12288, NULL, 4, NULL);
+}
+
+void voice_input_finish(void)
+{
+    if (!s_listening) {
+        return;
+    }
+    audio_record_stop();
 }
 
 void voice_input_send(void)

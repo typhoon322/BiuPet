@@ -19,7 +19,14 @@ def test_short_message_bubble_wraps_content():
     text = VIEW.read_text(encoding="utf-8")
     refresh = text.split("void conversation_view_refresh", 1)[1]
     assert "LV_SIZE_CONTENT" in refresh
-    assert "lv_obj_set_width(bubble, bubble_w)" not in refresh
+    assert "lv_text_get_size" in text
+
+
+def test_multiline_message_uses_normal_conversation_width():
+    text = VIEW.read_text(encoding="utf-8")
+    refresh = text.split("void conversation_view_refresh", 1)[1]
+    assert "lv_obj_set_width(bubble, bubble_w)" in refresh
+    assert "lv_obj_set_width(group, text_w)" in refresh
 
 
 def test_voice_input_tts_and_send_are_wired():
@@ -41,3 +48,20 @@ def test_completion_sound_leaves_spoken_announce_hook():
     assert "audio_play_completion" in main
     assert "audio_announce_completion" in header
     assert "已完成" in audio
+
+
+def test_voice_shows_listening_overlay_and_done_button():
+    view = VIEW.read_text(encoding="utf-8")
+    voice = (ROOT / "firmware-tab5" / "main" / "voice_input.c").read_text(encoding="utf-8")
+    header = (ROOT / "firmware-tab5" / "main" / "voice_input.h").read_text(encoding="utf-8")
+    audio = (ROOT / "firmware-tab5" / "main" / "audio_cue.c").read_text(encoding="utf-8")
+    combined = view + "\n" + voice
+    assert "正在听" in combined
+    assert "完成" in combined
+    assert "lv_spinner_create" in combined
+    assert "voice_input_finish" in header
+    assert "voice_input_finish" in combined
+    assert "audio_record_wav" in audio
+    assert "esp_codec_dev_read" in audio
+    assert "chunk" in audio or "stop" in audio
+    assert "audio_record_wav(wav, cap, 4)" not in voice

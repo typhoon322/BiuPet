@@ -1,5 +1,6 @@
 #include "conversation_view.h"
 
+#include <string.h>
 #include "markdown.h"
 #include "session_store.h"
 #include "theme.h"
@@ -52,6 +53,43 @@ static lv_obj_t *make_button(lv_obj_t *parent, const char *label, lv_event_cb_t 
     apply_cjk_font(text, 0x102018);
     lv_obj_center(text);
     return btn;
+}
+
+static void markdown_plain_text(const char *src, char *out, size_t cap)
+{
+    md_span_t spans[24];
+    int n = markdown_parse(src, spans, 24);
+    size_t used = 0;
+    if (out == NULL || cap == 0) {
+        return;
+    }
+    out[0] = '\0';
+    if (n <= 0) {
+        strncpy(out, src && src[0] ? src : "", cap - 1);
+        out[cap - 1] = '\0';
+        return;
+    }
+    for (int i = 0; i < n && used + 1 < cap; i++) {
+        size_t len = strlen(spans[i].text);
+        if (used + len >= cap) {
+            len = cap - 1 - used;
+        }
+        memcpy(out + used, spans[i].text, len);
+        used += len;
+        out[used] = '\0';
+    }
+}
+
+static bool message_is_short(const char *src, int32_t text_w)
+{
+    char plain[MESSAGE_TEXT_MAX];
+    lv_point_t size;
+    markdown_plain_text(src, plain, sizeof(plain));
+    if (strchr(plain, '\n') != NULL) {
+        return false;
+    }
+    lv_text_get_size(&size, plain, &font_cjk_18, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    return size.x > 0 && size.x <= text_w;
 }
 
 static void fill_markdown(lv_obj_t *group, const char *src)
@@ -184,8 +222,13 @@ void conversation_view_refresh(lv_obj_t *view)
             lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
         }
 
+        bool short_msg = message_is_short(s_msgs[i].text, text_w);
         lv_obj_t *bubble = lv_obj_create(row);
-        lv_obj_set_width(bubble, LV_SIZE_CONTENT);
+        if (short_msg) {
+            lv_obj_set_width(bubble, LV_SIZE_CONTENT);
+        } else {
+            lv_obj_set_width(bubble, bubble_w);
+        }
         lv_obj_set_height(bubble, LV_SIZE_CONTENT);
         lv_obj_set_style_max_width(bubble, bubble_w, 0);
         lv_obj_set_style_radius(bubble, 12, 0);
@@ -203,9 +246,13 @@ void conversation_view_refresh(lv_obj_t *view)
         lv_obj_set_style_bg_color(bubble, lv_color_hex(bg), 0);
 
         lv_obj_t *group = lv_spangroup_create(bubble);
-        lv_obj_set_width(group, LV_SIZE_CONTENT);
+        if (short_msg) {
+            lv_obj_set_width(group, LV_SIZE_CONTENT);
+        } else {
+            lv_obj_set_width(group, text_w);
+        }
         lv_obj_set_style_max_width(group, text_w, 0);
-        lv_spangroup_set_mode(group, LV_SPAN_MODE_BREAK);
+        lv_spangroup_set_mode(group, short_msg ? LV_SPAN_MODE_EXPAND : LV_SPAN_MODE_BREAK);
         lv_obj_set_style_text_font(group, &font_cjk_18, 0);
         fill_markdown(group, s_msgs[i].text);
         lv_spangroup_refresh(group);

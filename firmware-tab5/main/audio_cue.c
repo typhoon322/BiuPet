@@ -16,6 +16,7 @@ static esp_codec_dev_handle_t s_spk;
 static esp_codec_dev_handle_t s_mic;
 static SemaphoreHandle_t s_lock;
 static bool s_ready = false;
+static volatile bool s_record_stop = false;
 
 #define AUDIO_RATE 48000
 #define AUDIO_BITS 16
@@ -153,27 +154,48 @@ void audio_play_wav(const unsigned char *data, int len)
     play_pcm((const int16_t *)(data + offset), pcm_bytes / 2);
 }
 
+void audio_record_prepare(void)
+{
+    s_record_stop = false;
+}
+
+void audio_record_stop(void)
+{
+    s_record_stop = true;
+}
+
 int audio_record_wav(unsigned char *out, int cap, int seconds)
 {
     if (out == NULL || cap < 44 + AUDIO_RATE || s_mic == NULL || seconds <= 0) {
         return 0;
     }
-    int pcm_bytes = seconds * AUDIO_RATE * AUDIO_CH * (AUDIO_BITS / 8);
-    if (44 + pcm_bytes > cap) {
-        pcm_bytes = cap - 44;
+    int max_pcm = seconds * AUDIO_RATE * AUDIO_CH * (AUDIO_BITS / 8);
+    if (44 + max_pcm > cap) {
+        max_pcm = cap - 44;
+    }
+    const int chunk = AUDIO_RATE * AUDIO_CH * (AUDIO_BITS / 8) / 20;
+    if (s_record_stop) {
+        return 0;
     }
     if (s_lock != NULL) {
         xSemaphoreTake(s_lock, portMAX_DELAY);
     }
-    int got = 0;
+    int pcm_bytes = 0;
     if (open_codec(s_mic)) {
-        write_wav_header(out, pcm_bytes);
-        int rc = esp_codec_dev_read(s_mic, out + 44, pcm_bytes);
+        while (!s_record_stop && pcm_bytes + chunk <= max_pcm) {
+            int rc = esp_codec_dev_read(s_mic, out + 44 + pcm_bytes, chunk);
+            if (rc != ESP_CODEC_DEV_OK) {
+                break;
+            }
+            pcm_bytes += chunk;
+        }
         esp_codec_dev_close(s_mic);
-        got = (rc == ESP_CODEC_DEV_OK) ? 44 + pcm_bytes : 0;
+        if (pcm_bytes > 0) {
+            write_wav_header(out, pcm_bytes);
+        }
     }
     if (s_lock != NULL) {
         xSemaphoreGive(s_lock);
     }
-    return got;
+    return pcm_bytes > 0 ? 44 + pcm_bytes : 0;
 }

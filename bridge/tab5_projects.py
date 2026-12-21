@@ -10,14 +10,25 @@ from typing import Any
 SKIP_PREFIXES = (
     "call-",
     "fc_",
+    "bc-",
     "<timestamp",
     "<system_notification",
     "<system_reminder",
+    "<user_query",
     "Message from worker",
+    "Message sent",
+    "Transcript",
     "coordinator-turn",
     "background-task",
     "The user ",
+    "The worker",
+    "Worker is",
     "A task is here",
+    "Execute the selected",
+    "Close the loop",
+    "Short close",
+    "Report the cause",
+    "MST-",
 )
 _HEX_RE = re.compile(r"^[0-9a-fA-F-]{20,}$")
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
@@ -92,23 +103,67 @@ def _blob_path(root: Path, digest: str) -> Path | None:
     return path if path.is_file() else None
 
 
+def _protobuf_message(data: bytes) -> bool:
+    if not data:
+        return False
+    i = 0
+    fields = 0
+    delimited = 0
+    while i < len(data):
+        key, i = _read_varint(data, i)
+        if key is None:
+            return False
+        field = key >> 3
+        wire = key & 7
+        if field == 0:
+            return False
+        if wire == 0:
+            _value, i = _read_varint(data, i)
+            if _value is None:
+                return False
+        elif wire == 1:
+            i += 8
+        elif wire == 5:
+            i += 4
+        elif wire == 2:
+            length, i = _read_varint(data, i)
+            if length is None or i + length > len(data):
+                return False
+            i += length
+            delimited += 1
+        else:
+            return False
+        if i > len(data):
+            return False
+        fields += 1
+    return i == len(data) and fields > 0 and delimited > 0
+
+
+def _clean_leaf(text: str) -> str:
+    if any(ord(ch) < 32 and ch not in "\n\t\r" for ch in text):
+        return ""
+    return text.strip()
+
+
 def _collect_strings(data: bytes, out: list[str], depth: int = 0) -> None:
     if depth > 8 or not data:
         return
-    for _field, wire, value in _iter_fields(data):
-        if wire != 2 or not isinstance(value, (bytes, bytearray)):
-            continue
-        raw = bytes(value)
-        try:
-            text = raw.decode("utf-8")
-        except UnicodeDecodeError:
-            text = None
-        if text is not None:
-            printable = sum(ch.isprintable() or ch in "\n\t\r" for ch in text) / max(1, len(text))
-            if printable > 0.9 and text.strip():
-                out.append(text)
+    if _protobuf_message(data):
+        for _field, wire, value in _iter_fields(data):
+            if wire != 2 or not isinstance(value, (bytes, bytearray)):
                 continue
-        _collect_strings(raw, out, depth + 1)
+            raw = bytes(value)
+            if len(raw) == 32:
+                continue
+            _collect_strings(raw, out, depth + 1)
+        return
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return
+    cleaned = _clean_leaf(text)
+    if cleaned:
+        out.append(cleaned)
 
 
 def _collect_hashes(data: bytes, out: list[str], depth: int = 0) -> None:
@@ -153,11 +208,15 @@ def _useful(text: str) -> bool:
         return False
     if stripped.startswith(SKIP_PREFIXES):
         return False
+    if stripped.startswith("<"):
+        return False
+    if "call-" in stripped or "MST-" in stripped:
+        return False
     if _HEX_RE.fullmatch(stripped):
         return False
     if stripped.startswith("{") and '"type"' in stripped[:48]:
         return False
-    if stripped.startswith(" ") and "MST-" in stripped:
+    if any(ord(ch) < 32 and ch not in "\n\t\r" for ch in stripped):
         return False
     return True
 
@@ -165,16 +224,16 @@ def _useful(text: str) -> bool:
 def _user_facing(text: str) -> bool:
     if not _useful(text):
         return False
-    if text.startswith("<"):
-        return False
-    return len(_CJK_RE.findall(text)) >= 2 or (len(text) >= 12 and " " in text)
+    return len(_CJK_RE.findall(text)) >= 2
+
+
+def _display_user(text: str) -> bool:
+    return _useful(text)
 
 
 def _best_agent_text(strings: list[str]) -> str:
     cands = [s.strip() for s in strings if _user_facing(s)]
-    strong = [s for s in cands if len(_CJK_RE.findall(s)) >= 8]
-    pool = strong or cands
-    return pool[-1] if pool else ""
+    return cands[-1] if cands else ""
 
 
 def _best_text(strings: list[str], *, user_facing: bool) -> str:
@@ -242,7 +301,7 @@ def load_project_sessions(
                         strings: list[str] = []
                         _collect_strings(user_raw, strings)
                         user_text = _best_text(strings, user_facing=False)
-                    if user_text.startswith("<") or user_text.startswith(SKIP_PREFIXES):
+                    if not _display_user(user_text):
                         user_text = ""
                     if user_text:
                         messages.append({"role": "user", "text": user_text[:text_max]})

@@ -113,7 +113,9 @@ def build_snapshot(
         sid = _unique_id(parsed["id"], used_ids)
         used_ids.add(sid)
         visible = [msg for msg in parsed["messages"] if msg["role"] != "tool"]
-        pool = visible if visible else parsed["messages"]
+        if not visible:
+            continue
+        pool = visible
         take = min(MESSAGES_PER_SESSION, remaining, len(pool))
         messages = pool[-take:] if take else []
         remaining -= len(messages)
@@ -199,6 +201,26 @@ def _workspace_title(path: Path) -> str:
     return path.parent.name[:TITLE_MAX] or "session"
 
 
+def _display_text(text: str, role: str) -> bool:
+    stripped = (text or "").strip()
+    if not stripped:
+        return False
+    hidden = (
+        "Execute the selected",
+        "Message sent",
+        "Transcript",
+        "The user ",
+        "The worker",
+        "call-",
+        "MST-",
+    )
+    if stripped.startswith(hidden) or stripped.startswith("<"):
+        return False
+    if role == "assistant" and "Read" == stripped:
+        return False
+    return True
+
+
 def _clean_text(text: str) -> str:
     text = (text or "").strip()
     if not text:
@@ -245,14 +267,11 @@ def _parse_agent(path: Path) -> dict[str, Any] | None:
                     itype = item.get("type")
                     if itype == "text" and isinstance(item.get("text"), str):
                         text = _clean_text(item["text"])
-                        if not text:
+                        if not text or not _display_text(text, role):
                             continue
                         messages.append(
                             {"role": "user" if role == "user" else "agent", "text": text}
                         )
-                    elif itype == "tool_use":
-                        name = str(item.get("name") or "tool")
-                        messages.append({"role": "tool", "text": name[:TEXT_MAX]})
     except OSError:
         return None
     if not messages:
@@ -321,6 +340,8 @@ def _parse_codex(path: Path) -> dict[str, Any] | None:
                 if not text:
                     continue
                 if text.startswith("environment_context") or "Codex desktop context" in text:
+                    continue
+                if not _display_text(text, role):
                     continue
                 messages.append({"role": "user" if role == "user" else "agent", "text": text})
     except OSError:
