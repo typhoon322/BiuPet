@@ -81,6 +81,7 @@ void app_main(void)
         ESP_LOGE(TAG, "display init failed");
         return;
     }
+    bsp_display_brightness_set(80);
 
     bsp_display_lock(0);
     bsp_display_rotate(disp, LV_DISPLAY_ROTATION_90);
@@ -105,6 +106,5 @@ void app_main(void)
     bsp_display_unlock();
 
     live_session_source_start();
-    bsp_display_brightness_set(80);
     ESP_LOGI(TAG, "Tab5 conversation UI started");
 }

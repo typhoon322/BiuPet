@@ -38,6 +38,7 @@ bool live_session_source_wifi_connected(void)
 #include <string.h>
 #include "bsp/esp-bsp.h"
 #include "esp_event.h"
+#include "esp_hosted.h"
 #include "esp_http_client.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -120,6 +121,11 @@ static bool wifi_start(void)
 
     bsp_feature_enable(BSP_FEATURE_WIFI, true);
     vTaskDelay(pdMS_TO_TICKS(1500));
+
+    if (esp_hosted_init() != ESP_OK) {
+        ESP_LOGE(TAG, "hosted init failed");
+        return false;
+    }
 
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     if (esp_wifi_init(&cfg) != ESP_OK) {

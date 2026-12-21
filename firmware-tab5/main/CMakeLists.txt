@@ -1,3 +1,11 @@
+execute_process(
+    COMMAND python3 "${CMAKE_CURRENT_LIST_DIR}/../tools/patch_hosted_autoload.py"
+    RESULT_VARIABLE TAB5_HOSTED_PATCH_RC
+)
+if(NOT TAB5_HOSTED_PATCH_RC EQUAL 0)
+    message(FATAL_ERROR "failed to defer ESP-Hosted constructor init")
+endif()
+
 idf_component_register(
     SRCS
         "app_main.c"
@@ -18,6 +26,7 @@ idf_component_register(
         json
         nvs_flash
         esp_wifi
+        esp_hosted
         esp_netif
         esp_event
         esp_http_client
