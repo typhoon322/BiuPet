@@ -1,11 +1,14 @@
 #include "conversation_view.h"
 
+#include "markdown.h"
 #include "session_store.h"
 #include "theme.h"
+#include "voice_input.h"
 
 static lv_obj_t *s_root = NULL;
 static lv_obj_t *s_header = NULL;
 static lv_obj_t *s_messages = NULL;
+static lv_obj_t *s_draft = NULL;
 static message_t s_msgs[MESSAGE_MAX];
 
 static const char *status_text(session_status_t status)
@@ -23,6 +26,58 @@ static void apply_cjk_font(lv_obj_t *obj, uint32_t color)
 {
     lv_obj_set_style_text_font(obj, &font_cjk_18, 0);
     lv_obj_set_style_text_color(obj, lv_color_hex(color), 0);
+}
+
+static void on_speak(lv_event_t *e)
+{
+    (void)e;
+    voice_input_start();
+}
+
+static void on_send(lv_event_t *e)
+{
+    (void)e;
+    voice_input_send();
+}
+
+static lv_obj_t *make_button(lv_obj_t *parent, const char *label, lv_event_cb_t cb)
+{
+    lv_obj_t *btn = lv_button_create(parent);
+    lv_obj_set_size(btn, 88, 36);
+    lv_obj_set_style_radius(btn, 8, 0);
+    lv_obj_set_style_bg_color(btn, lv_color_hex(UI_COLOR_ACCENT), 0);
+    lv_obj_add_event_cb(btn, cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *text = lv_label_create(btn);
+    lv_label_set_text(text, label);
+    apply_cjk_font(text, 0x102018);
+    lv_obj_center(text);
+    return btn;
+}
+
+static void fill_markdown(lv_obj_t *group, const char *src)
+{
+    md_span_t spans[24];
+    int n = markdown_parse(src, spans, 24);
+    if (n <= 0) {
+        lv_span_t *span = lv_spangroup_add_span(group);
+        lv_span_set_text(span, src && src[0] ? src : "(空消息)");
+        lv_style_set_text_font(lv_span_get_style(span), &font_cjk_18);
+        lv_style_set_text_color(lv_span_get_style(span), lv_color_hex(UI_COLOR_TEXT));
+        return;
+    }
+    for (int i = 0; i < n; i++) {
+        lv_span_t *span = lv_spangroup_add_span(group);
+        lv_span_set_text(span, spans[i].text);
+        lv_style_t *style = lv_span_get_style(span);
+        lv_style_set_text_font(style, &font_cjk_18);
+        if (spans[i].style == MD_BOLD || spans[i].style == MD_HEADING) {
+            lv_style_set_text_color(style, lv_color_hex(UI_COLOR_ACCENT));
+        } else if (spans[i].style == MD_CODE) {
+            lv_style_set_text_color(style, lv_color_hex(UI_COLOR_WORKING));
+        } else {
+            lv_style_set_text_color(style, lv_color_hex(UI_COLOR_TEXT));
+        }
+    }
 }
 
 lv_obj_t *conversation_view_create(lv_obj_t *parent)
@@ -57,17 +112,23 @@ lv_obj_t *conversation_view_create(lv_obj_t *parent)
     lv_obj_set_scroll_dir(s_messages, LV_DIR_VER);
 
     lv_obj_t *input = lv_obj_create(root);
-    lv_obj_set_size(input, LV_PCT(100), 48);
+    lv_obj_set_size(input, LV_PCT(100), 52);
     lv_obj_set_style_bg_color(input, lv_color_hex(UI_COLOR_PANEL), 0);
     lv_obj_set_style_radius(input, 10, 0);
     lv_obj_set_style_border_width(input, 0, 0);
-    lv_obj_set_style_pad_all(input, 0, 0);
-    lv_obj_clear_flag(input, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_pad_all(input, 8, 0);
+    lv_obj_set_style_pad_column(input, 8, 0);
     lv_obj_clear_flag(input, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_t *hint = lv_label_create(input);
-    lv_label_set_text(hint, "输入暂未开放");
-    apply_cjk_font(hint, UI_COLOR_MUTED);
-    lv_obj_align(hint, LV_ALIGN_LEFT_MID, 12, 0);
+    lv_obj_set_flex_flow(input, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(input, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+
+    s_draft = lv_label_create(input);
+    lv_obj_set_flex_grow(s_draft, 1);
+    lv_label_set_long_mode(s_draft, LV_LABEL_LONG_DOT);
+    apply_cjk_font(s_draft, UI_COLOR_MUTED);
+    make_button(input, "说话", on_speak);
+    make_button(input, "发送", on_send);
+    voice_input_bind(s_draft);
 
     conversation_view_refresh(root);
     return root;
@@ -124,8 +185,9 @@ void conversation_view_refresh(lv_obj_t *view)
         }
 
         lv_obj_t *bubble = lv_obj_create(row);
-        lv_obj_set_width(bubble, bubble_w);
+        lv_obj_set_width(bubble, LV_SIZE_CONTENT);
         lv_obj_set_height(bubble, LV_SIZE_CONTENT);
+        lv_obj_set_style_max_width(bubble, bubble_w, 0);
         lv_obj_set_style_radius(bubble, 12, 0);
         lv_obj_set_style_border_width(bubble, 0, 0);
         lv_obj_set_style_pad_all(bubble, 10, 0);
@@ -140,11 +202,13 @@ void conversation_view_refresh(lv_obj_t *view)
         }
         lv_obj_set_style_bg_color(bubble, lv_color_hex(bg), 0);
 
-        lv_obj_t *text = lv_label_create(bubble);
-        lv_label_set_text(text, s_msgs[i].text);
-        lv_label_set_long_mode(text, LV_LABEL_LONG_WRAP);
-        lv_obj_set_width(text, text_w);
-        apply_cjk_font(text, UI_COLOR_TEXT);
+        lv_obj_t *group = lv_spangroup_create(bubble);
+        lv_obj_set_width(group, LV_SIZE_CONTENT);
+        lv_obj_set_style_max_width(group, text_w, 0);
+        lv_spangroup_set_mode(group, LV_SPAN_MODE_BREAK);
+        lv_obj_set_style_text_font(group, &font_cjk_18, 0);
+        fill_markdown(group, s_msgs[i].text);
+        lv_spangroup_refresh(group);
     }
 
     lv_obj_update_layout(s_messages);
@@ -152,4 +216,9 @@ void conversation_view_refresh(lv_obj_t *view)
     if (count > 0) {
         lv_obj_scroll_to_view(lv_obj_get_child(s_messages, count - 1), LV_ANIM_OFF);
     }
+}
+
+void conversation_view_refresh_current(void)
+{
+    conversation_view_refresh(s_root);
 }

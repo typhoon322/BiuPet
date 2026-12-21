@@ -6,14 +6,20 @@ import argparse
 import json
 import socket
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable
+from urllib.parse import parse_qs, urlparse
 
 from tab5_snapshot import build_snapshot
+from tab5_speech import append_inbox, synthesize_wav, transcribe_wav
 
 HTTP_PORT = 17385
 DISCOVERY_PORT = 17386
 SNAPSHOT_PATH = "/tab5/snapshot"
+VOICE_PATH = "/tab5/voice"
+TTS_PATH = "/tab5/tts"
+SEND_PATH = "/tab5/send"
 DISCOVERY_QUERY = b"TAB5SNAP?"
 
 
@@ -32,24 +38,89 @@ def make_server(
     host: str,
     port: int,
     snapshot_fn: Callable[[], dict] | None = None,
+    transcribe_fn: Callable[[bytes], str] | None = None,
+    tts_fn: Callable[[str], bytes] | None = None,
+    send_fn: Callable[[str, str], dict] | None = None,
 ) -> ThreadingHTTPServer:
     snapshot_fn = snapshot_fn or build_snapshot
+    transcribe_fn = transcribe_fn or transcribe_wav
+    tts_fn = tts_fn or synthesize_wav
+    send_fn = send_fn or (lambda text, session_id: append_inbox(text, session_id))
+    cache_lock = threading.Lock()
+    cache: dict = {"at": 0.0, "payload": b""}
+
+    def cached_snapshot() -> bytes:
+        now = time.time()
+        with cache_lock:
+            if cache["payload"] and now - cache["at"] < 1.5:
+                return cache["payload"]
+        payload = json.dumps(snapshot_fn(), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        with cache_lock:
+            cache["at"] = time.time()
+            cache["payload"] = payload
+        return payload
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt: str, *args) -> None:
             print("[tab5-http] " + (fmt % args), flush=True)
 
-        def do_GET(self) -> None:  # noqa: N802
-            if self.path.split("?", 1)[0] != SNAPSHOT_PATH:
-                self.send_error(404)
-                return
-            payload = json.dumps(snapshot_fn(), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
+        def _read_body(self) -> bytes:
+            length = int(self.headers.get("Content-Length") or "0")
+            if length <= 0:
+                return b""
+            return self.rfile.read(length)
+
+        def _send(self, status: int, content_type: str, payload: bytes) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(payload)))
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(payload)
+
+        def do_GET(self) -> None:  # noqa: N802
+            parsed = urlparse(self.path)
+            if parsed.path == SNAPSHOT_PATH:
+                self._send(200, "application/json; charset=utf-8", cached_snapshot())
+                return
+            if parsed.path == TTS_PATH:
+                text = parse_qs(parsed.query).get("text", [""])[0]
+                try:
+                    wav = tts_fn(text)
+                except Exception:
+                    wav = b""
+                if not wav:
+                    self.send_error(500)
+                    return
+                self._send(200, "audio/wav", wav)
+                return
+            self.send_error(404)
+
+        def do_POST(self) -> None:  # noqa: N802
+            parsed = urlparse(self.path)
+            body = self._read_body()
+            if parsed.path == VOICE_PATH:
+                try:
+                    text = transcribe_fn(body)
+                except Exception:
+                    text = ""
+                payload = json.dumps({"text": text}, ensure_ascii=False).encode("utf-8")
+                self._send(200, "application/json; charset=utf-8", payload)
+                return
+            if parsed.path == SEND_PATH:
+                text = ""
+                session_id = ""
+                try:
+                    data = json.loads(body.decode("utf-8") or "{}")
+                    text = str(data.get("text") or "")
+                    session_id = str(data.get("session_id") or "")
+                except (UnicodeDecodeError, json.JSONDecodeError, AttributeError):
+                    text = body.decode("utf-8", errors="ignore")
+                item = send_fn(text, session_id)
+                payload = json.dumps({"ok": True, "id": item.get("id", "")}, ensure_ascii=False).encode("utf-8")
+                self._send(200, "application/json; charset=utf-8", payload)
+                return
+            self.send_error(404)
 
     return ThreadingHTTPServer((host, port), Handler)
 

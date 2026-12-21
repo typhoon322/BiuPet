@@ -31,6 +31,16 @@ bool live_session_source_wifi_connected(void)
     return false;
 }
 
+const char *live_session_mac_host(void)
+{
+    return "127.0.0.1";
+}
+
+int live_session_mac_port(void)
+{
+    return 17385;
+}
+
 #else
 
 #include <stdio.h>
@@ -64,6 +74,16 @@ static volatile bool s_wifi_up = false;
 bool live_session_source_wifi_connected(void)
 {
     return s_wifi_up;
+}
+
+const char *live_session_mac_host(void)
+{
+    return s_mac_host;
+}
+
+int live_session_mac_port(void)
+{
+    return s_mac_port;
 }
 
 bool live_session_source_take_dirty(void)
@@ -205,7 +225,7 @@ static bool fetch_snapshot(char *buf, size_t cap)
     snprintf(url, sizeof(url), "http://%s:%d/tab5/snapshot", s_mac_host, s_mac_port);
     esp_http_client_config_t cfg = {
         .url = url,
-        .timeout_ms = 4000,
+        .timeout_ms = 12000,
         .buffer_size = 1024,
     };
     esp_http_client_handle_t client = esp_http_client_init(&cfg);
@@ -238,7 +258,7 @@ static bool fetch_snapshot(char *buf, size_t cap)
 static void live_pull_task(void *arg)
 {
     (void)arg;
-    const size_t cap = 24 * 1024;
+    const size_t cap = 64 * 1024;
     char *buf = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (buf == NULL) {
         buf = malloc(cap);

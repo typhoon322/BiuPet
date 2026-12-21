@@ -8,6 +8,9 @@ import time
 from pathlib import Path
 from typing import Any
 
+from tab5_projects import load_project_sessions
+from tab5_speech import inbox_session
+
 SESSION_MAX = 8
 MESSAGE_MAX = 32
 MESSAGES_PER_SESSION = 4
@@ -42,11 +45,14 @@ def build_snapshot(
     grok_roots: list[Path] | None = None,
     codex_root: Path | None = None,
     now: float | None = None,
+    project_index: Path | None = None,
+    project_blobs: Path | None = None,
 ) -> dict[str, Any]:
     defaults = default_roots()
+    use_default_roots = cursor_roots is None and grok_roots is None and project_index is None
     cursor_roots = list(defaults["cursor_roots"] if cursor_roots is None else cursor_roots)
     grok_roots = list(defaults["grok_roots"] if grok_roots is None else grok_roots)
-    if codex_root is None and cursor_roots is defaults["cursor_roots"]:
+    if codex_root is None and use_default_roots:
         codex_root = defaults["codex_root"]
     now = time.time() if now is None else now
 
@@ -59,16 +65,51 @@ def build_snapshot(
         files.extend(_iter_codex_rollouts(codex_root))
     files.sort(key=lambda item: item[0], reverse=True)
 
-    sessions: list[dict[str, Any]] = []
-    used_ids: set[str] = set()
-    remaining = MESSAGE_MAX
-    any_working = False
+    parsed_sessions: list[tuple[float, dict[str, Any]]] = []
+    if project_index is not None or use_default_roots:
+        for parsed in load_project_sessions(
+            index_path=project_index,
+            blobs_root=project_blobs,
+            now=now,
+            working_sec=WORKING_SEC,
+            text_max=TEXT_MAX,
+            title_max=TITLE_MAX,
+            preview_max=PREVIEW_MAX,
+            messages_per_session=MESSAGES_PER_SESSION,
+        ):
+            parsed["preview"] = _clean_text(parsed.get("preview", ""))[:PREVIEW_MAX]
+            cleaned_msgs = []
+            for msg in parsed.get("messages", []):
+                text = _clean_text(msg.get("text", ""))
+                if text:
+                    cleaned_msgs.append({"role": msg["role"], "text": text})
+            if not cleaned_msgs:
+                continue
+            parsed["messages"] = cleaned_msgs[-MESSAGES_PER_SESSION:]
+            parsed_sessions.append((float(parsed.get("_mtime") or parsed["updated_at"]), parsed))
+
+    transcript_count = 0
     for mtime, kind, path in files:
-        if len(sessions) >= SESSION_MAX or remaining <= 0:
+        if transcript_count >= SESSION_MAX:
             break
         parsed = _parse_codex(path) if kind == "codex" else _parse_agent(path)
         if parsed is None:
             continue
+        parsed_sessions.append((mtime, parsed))
+        transcript_count += 1
+    parsed_sessions.sort(key=lambda item: item[0], reverse=True)
+    if use_default_roots:
+        local = inbox_session(now=now)
+        if local is not None:
+            parsed_sessions.insert(0, (float(local["_mtime"]), local))
+
+    sessions: list[dict[str, Any]] = []
+    used_ids: set[str] = set()
+    remaining = MESSAGE_MAX
+    any_working = False
+    for mtime, parsed in parsed_sessions:
+        if len(sessions) >= SESSION_MAX or remaining <= 0:
+            break
         sid = _unique_id(parsed["id"], used_ids)
         used_ids.add(sid)
         visible = [msg for msg in parsed["messages"] if msg["role"] != "tool"]
@@ -166,7 +207,11 @@ def _clean_text(text: str) -> str:
     if match:
         text = match.group(1).strip()
     text = _TAG_RE.sub(" ", text)
-    text = re.sub(r"\s+", " ", text).strip()
+    text = "".join(ch for ch in text if ch in "\n\t" or ord(ch) >= 32)
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = re.sub(r"[^\S\n]+", " ", text)
+    text = re.sub(r" *\n *", "\n", text)
+    text = re.sub(r"\n{3,}", "\n\n", text).strip()
     return text[:TEXT_MAX]
 
 

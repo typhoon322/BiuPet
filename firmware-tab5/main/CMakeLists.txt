@@ -19,6 +19,9 @@ idf_component_register(
         "device_status.c"
         "session_list.c"
         "conversation_view.c"
+        "markdown.c"
+        "audio_cue.c"
+        "voice_input.c"
     INCLUDE_DIRS "."
     REQUIRES
         m5stack_tab5
@@ -31,5 +34,6 @@ idf_component_register(
         esp_event
         esp_http_client
         esp_driver_i2c
+        esp_codec_dev
         lwip
 )
