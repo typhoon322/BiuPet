@@ -1,11 +1,13 @@
 #include "live_session_apply.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "cJSON.h"
 #include "session_store.h"
 
 static char s_link_status[32] = "等待 Mac";
+static char *s_last_json = NULL;
 
 static void copy_trunc(char *dst, size_t dst_size, const char *src)
 {
@@ -50,6 +52,94 @@ const char *live_session_link_status(void)
 void live_session_set_link_status(const char *status)
 {
     copy_trunc(s_link_status, sizeof(s_link_status), status ? status : "等待 Mac");
+}
+
+static const char *json_string(const cJSON *obj, const char *key)
+{
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(obj, key);
+    if (cJSON_IsString(item) && item->valuestring != NULL) {
+        return item->valuestring;
+    }
+    return "";
+}
+
+static bool messages_look_same(const cJSON *left, const cJSON *right)
+{
+    int n = cJSON_IsArray(left) ? cJSON_GetArraySize(left) : 0;
+    int m = cJSON_IsArray(right) ? cJSON_GetArraySize(right) : 0;
+    if (n != m) {
+        return false;
+    }
+    for (int i = 0; i < n; i++) {
+        const cJSON *a = cJSON_GetArrayItem(left, i);
+        const cJSON *b = cJSON_GetArrayItem(right, i);
+        if (!cJSON_IsObject(a) || !cJSON_IsObject(b)) {
+            return false;
+        }
+        if (strcmp(json_string(a, "id"), json_string(b, "id")) != 0 ||
+            strcmp(json_string(a, "role"), json_string(b, "role")) != 0 ||
+            strcmp(json_string(a, "text"), json_string(b, "text")) != 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool sessions_look_same(const cJSON *left, const cJSON *right)
+{
+    int n = cJSON_IsArray(left) ? cJSON_GetArraySize(left) : 0;
+    int m = cJSON_IsArray(right) ? cJSON_GetArraySize(right) : 0;
+    if (n != m) {
+        return false;
+    }
+    for (int i = 0; i < n; i++) {
+        const cJSON *a = cJSON_GetArrayItem(left, i);
+        const cJSON *b = cJSON_GetArrayItem(right, i);
+        if (!cJSON_IsObject(a) || !cJSON_IsObject(b)) {
+            return false;
+        }
+        if (strcmp(json_string(a, "id"), json_string(b, "id")) != 0 ||
+            strcmp(json_string(a, "title"), json_string(b, "title")) != 0 ||
+            strcmp(json_string(a, "status"), json_string(b, "status")) != 0 ||
+            strcmp(json_string(a, "preview"), json_string(b, "preview")) != 0 ||
+            !messages_look_same(cJSON_GetObjectItemCaseSensitive(a, "messages"),
+                                cJSON_GetObjectItemCaseSensitive(b, "messages"))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool live_session_json_unchanged(const char *json)
+{
+    if (json == NULL || s_last_json == NULL) {
+        return false;
+    }
+    if (strcmp(s_last_json, json) == 0) {
+        return true;
+    }
+    cJSON *prev = cJSON_Parse(s_last_json);
+    cJSON *next = cJSON_Parse(json);
+    bool same = false;
+    if (prev != NULL && next != NULL) {
+        same = strcmp(json_string(prev, "status"), json_string(next, "status")) == 0 &&
+               sessions_look_same(cJSON_GetObjectItemCaseSensitive(prev, "sessions"),
+                                  cJSON_GetObjectItemCaseSensitive(next, "sessions"));
+    }
+    cJSON_Delete(prev);
+    cJSON_Delete(next);
+    return same;
+}
+
+static void remember_json(const char *json)
+{
+    size_t len = strlen(json);
+    char *copy = realloc(s_last_json, len + 1);
+    if (copy == NULL) {
+        return;
+    }
+    memcpy(copy, json, len + 1);
+    s_last_json = copy;
 }
 
 bool live_session_apply_json(const char *json)
@@ -140,6 +230,7 @@ bool live_session_apply_json(const char *json)
     }
 
     if (keep_id[0] != '\0' && session_store_select(keep_id)) {
+        remember_json(json);
         cJSON_Delete(root);
         return true;
     }
@@ -148,6 +239,7 @@ bool live_session_apply_json(const char *json)
     if (n > 0) {
         session_store_select(listed[0].id);
     }
+    remember_json(json);
     cJSON_Delete(root);
     return true;
 }

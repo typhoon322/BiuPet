@@ -19,24 +19,6 @@ static const char *status_text(session_status_t status)
     return "空闲";
 }
 
-static void set_opa(void *obj, int32_t v)
-{
-    lv_obj_set_style_opa((lv_obj_t *)obj, (lv_opa_t)v, 0);
-}
-
-static void fade_in(lv_obj_t *obj)
-{
-    lv_anim_delete(obj, set_opa);
-    lv_obj_set_style_opa(obj, LV_OPA_40, 0);
-    lv_anim_t a;
-    lv_anim_init(&a);
-    lv_anim_set_var(&a, obj);
-    lv_anim_set_values(&a, LV_OPA_40, LV_OPA_COVER);
-    lv_anim_set_time(&a, 120);
-    lv_anim_set_exec_cb(&a, set_opa);
-    lv_anim_start(&a);
-}
-
 static void apply_cjk_font(lv_obj_t *obj, uint32_t color)
 {
     lv_obj_set_style_text_font(obj, &font_cjk_18, 0);
@@ -104,7 +86,6 @@ void conversation_view_refresh(lv_obj_t *view)
     const session_t *current = session_store_current();
     if (current == NULL) {
         lv_label_set_text(s_header, "暂无会话");
-        fade_in(s_messages);
         return;
     }
 
@@ -171,5 +152,4 @@ void conversation_view_refresh(lv_obj_t *view)
     if (count > 0) {
         lv_obj_scroll_to_view(lv_obj_get_child(s_messages, count - 1), LV_ANIM_OFF);
     }
-    fade_in(s_messages);
 }

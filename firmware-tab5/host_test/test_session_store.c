@@ -170,6 +170,39 @@ static void test_live_apply_replaces_store_with_real_snapshot(void)
     CHECK(msgs[2].role == MSG_TOOL);
 }
 
+static void test_live_apply_detects_unchanged_snapshot(void)
+{
+    const char *json =
+        "{"
+        "\"status\":\"已连接\","
+        "\"sessions\":[]"
+        "}";
+    CHECK(live_session_apply_json(json) == true);
+    CHECK(live_session_json_unchanged(json) == true);
+    CHECK(live_session_json_unchanged("{\"status\":\"工作中\",\"sessions\":[]}") == false);
+
+    const char *with_time =
+        "{"
+        "\"status\":\"已连接\","
+        "\"sessions\":[{"
+        "\"id\":\"s1\",\"title\":\"Tab5\",\"status\":\"working\","
+        "\"updated_at\":10,\"preview\":\"hello\","
+        "\"messages\":[{\"id\":\"m1\",\"role\":\"user\",\"text\":\"hello\",\"created_at\":10}]"
+        "}]"
+        "}";
+    const char *later_time =
+        "{"
+        "\"status\":\"已连接\","
+        "\"sessions\":[{"
+        "\"id\":\"s1\",\"title\":\"Tab5\",\"status\":\"working\","
+        "\"updated_at\":13,\"preview\":\"hello\","
+        "\"messages\":[{\"id\":\"m1\",\"role\":\"user\",\"text\":\"hello\",\"created_at\":13}]"
+        "}]"
+        "}";
+    CHECK(live_session_apply_json(with_time) == true);
+    CHECK(live_session_json_unchanged(later_time) == true);
+}
+
 static void test_live_apply_rejects_bad_json_and_keeps_store(void)
 {
     session_store_reset();
@@ -187,6 +220,7 @@ int main(void)
     test_mock_source_loads_sessions();
     test_live_source_returns_empty();
     test_live_apply_replaces_store_with_real_snapshot();
+    test_live_apply_detects_unchanged_snapshot();
     test_live_apply_rejects_bad_json_and_keeps_store();
     if (g_fails) {
         fprintf(stderr, "%d checks failed\n", g_fails);

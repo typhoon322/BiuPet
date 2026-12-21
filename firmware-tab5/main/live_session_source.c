@@ -69,14 +69,20 @@ bool live_session_source_wifi_connected(void)
 bool live_session_source_take_dirty(void)
 {
     if (s_pending != NULL) {
-        if (live_session_apply_json(s_pending)) {
+        if (live_session_json_unchanged(s_pending)) {
+            free(s_pending);
+            s_pending = NULL;
+        } else if (live_session_apply_json(s_pending)) {
             ESP_LOGI(TAG, "snapshot applied status=%s", live_session_link_status());
+            free(s_pending);
+            s_pending = NULL;
+            s_dirty = true;
         } else {
             ESP_LOGW(TAG, "snapshot parse failed");
+            free(s_pending);
+            s_pending = NULL;
+            s_dirty = true;
         }
-        free(s_pending);
-        s_pending = NULL;
-        s_dirty = true;
     }
     if (!s_dirty) {
         return false;
