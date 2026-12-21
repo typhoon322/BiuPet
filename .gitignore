@@ -46,3 +46,13 @@ firmware/lib/
 
 # Git worktrees
 .worktrees/
+
+# Tab5 ESP-IDF
+firmware-tab5/build/
+firmware-tab5/managed_components/
+firmware-tab5/sdkconfig
+firmware-tab5/sdkconfig.old
+firmware-tab5/dependencies.lock
+firmware-tab5/host_test/test_session_store
+firmware-tab5/main/wifi_secrets.h
+
