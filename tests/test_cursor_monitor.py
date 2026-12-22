@@ -38,6 +38,19 @@ def test_tool_hooks_ignored_outside_active_turn():
     assert hook_event_accepted("stop", turn_active=True) is True
 
 
+def test_stop_accepted_even_when_turn_flag_already_cleared():
+    # gate function still allows stop; late-stop filtering is in CursorMonitor._on_hook
+    assert hook_event_accepted("stop", turn_active=False) is True
+
+
+def test_quiet_completed_default_is_longer_than_think_gap():
+    # Regression: 8s quiet closed turns mid-task; config default must be >= 30s.
+    from config import load_config
+    cfg = load_config()
+    assert float(cfg["monitor"]["quiet_completed_sec"]) >= 30
+    assert float(cfg["monitor"]["turn_stall_sec"]) >= 60
+
+
 def test_map_user_transcript_line_working_and_task():
     line = {
         "role": "user",
